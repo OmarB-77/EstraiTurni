@@ -1,0 +1,10 @@
+# I turni contengono dati del personale: non vanno mai nel repository
+*.pdf
+*.csv
+*.xlsx
+*.xls
+*.jpg
+*.jpeg
+*.png
+node_modules/
+package-lock.json
