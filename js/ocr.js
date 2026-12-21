@@ -153,6 +153,67 @@
     return lab;
   }
 
+
+  /** Caratteristiche di una cella: inchiostro ridotto a HxW (media per area), norma 1, + proporzioni. */
+  const FH = 10, FW = 20;
+  function caratteristiche(ink) {
+    const out = new Float32Array(FH * FW);
+    for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
+      const ya = y * ink.h / FH, yb = (y + 1) * ink.h / FH, xa = x * ink.w / FW, xb = (x + 1) * ink.w / FW;
+      let s = 0, a = 0;
+      for (let j = Math.floor(ya); j < Math.ceil(yb); j++) for (let i = Math.floor(xa); i < Math.ceil(xb); i++) {
+        const w = (Math.min(j + 1, yb) - Math.max(j, ya)) * (Math.min(i + 1, xb) - Math.max(i, xa));
+        if (w > 0) { s += w * ink.sub[j * ink.w + i]; a += w; }
+      }
+      out[y * FW + x] = a ? s / a : 0;
+    }
+    let n = 0; for (const v of out) n += v * v; n = Math.sqrt(n) || 1;
+    const f = Array.from(out, v => v / n);
+    f.push(Math.min(ink.w / ink.h, 6) * 0.15);                 // proporzioni
+    return f;
+  }
+
+  /** Carica (una volta) i modelli delle sigle, se la pagina non l'ha già fatto. */
+  function caricaModelli() {
+    if (root.ModelliMedici || !document.head || !document.head.appendChild) return Promise.resolve();
+    return new Promise(res => {
+      const s = document.createElement('script');
+      s.src = 'js/modelli-medici.js'; s.onload = res; s.onerror = res;
+      document.head.appendChild(s);
+    });
+  }
+
+  const DIST_MAX = 0.55, MARGINE = 0.08;
+  /** Cerca la sigla più simile tra i modelli (js/modelli-medici.js); null se nessuna è abbastanza vicina. */
+  function classifica(f) {
+    const M = root.ModelliMedici; if (!M) return null;
+    let b1 = 1e9, b2 = 1e9, c1 = null, c2 = null;
+    for (const t of M.t) {
+      let d = 0; for (let i = 0; i < f.length; i++) { const e = f[i] - t.v[i] / 100; d += e * e; }
+      d = Math.sqrt(d);
+      if (d < b1) { b2 = b1; c2 = c1; b1 = d; c1 = t.c; } else if (d < b2 && t.c !== c1) { b2 = d; c2 = t.c; }
+    }
+    if (b1 > DIST_MAX) return null;
+    if (c2 && c2 !== c1 && b2 - b1 < MARGINE) return null;     // troppo ambigua
+    return c1;
+  }
+
+  /** Per costruire i modelli: restituisce le caratteristiche di tutte le celle non vuote. */
+  async function celleAddestramento(file) {
+    const bmp = await createImageBitmap(file);
+    const f = bmp.width / BASE_W;
+    const base = creaCanvas(bmp.width, bmp.height); base.getContext('2d').drawImage(bmp, 0, 0);
+    const img = grigioCanvas(base), out = [];
+    for (let r = 0; r < G.righeY.length - 1; r++) {
+      const y0 = (G.righeY[r] + 2) * f, y1 = (G.righeY[r+1] - 2) * f;
+      for (let d = 0; d < G.giorni; d++) {
+        const ink = inchiostro(ritaglio(img, (G.x0 + d * G.passo + 1) * f, y0, (G.x0 + (d + 1) * G.passo - 2) * f, y1));
+        if (ink) out.push({ r, d, f: caratteristiche(ink) });
+      }
+    }
+    return out;
+  }
+
   function pulisciNome(t) {
     t = t.replace(/^[^A-Za-z]+|[^A-Za-z.' ]+$/g, '').trim();
     return t.split(/\s+/).map(p => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
@@ -160,6 +221,7 @@
 
   /** Legge l'immagine e restituisce {giorni, righe:[{matricola:'',nome,turni:[]}]}. */
   async function estraiMedici(file, onProgress) {
+    await caricaModelli();
     const bmp = await createImageBitmap(file);
     const f = bmp.width / BASE_W;
     const base = creaCanvas(bmp.width, bmp.height); base.getContext('2d').drawImage(bmp, 0, 0);
@@ -191,12 +253,16 @@
           const c = ritaglio(img, (G.x0 + d * G.passo + 1) * f, y0, (G.x0 + (d + 1) * G.passo - 2) * f, y1);
           const ink = inchiostro(c);
           if (!ink) { turni.push(''); }
-          else if (ink.larg <= 9 * f) {
-            const t = (await wSingolo.recognize(perOcr(ink))).data.text.trim();
-            turni.push(t || '?'); singoli.push({ r, d, t, forma: formaCella(ink) });
-          } else {
-            const t = (await wMulti.recognize(perOcr(ink))).data.text.trim();
-            turni.push(t ? correggiSigla(t) : '?');
+          else {
+            const nota = classifica(caratteristiche(ink));
+            if (nota) turni.push(nota);                            // riconosciuta per somiglianza
+            else if (ink.larg <= 9 * f) {
+              const t = (await wSingolo.recognize(perOcr(ink))).data.text.trim();
+              turni.push(t || '?'); singoli.push({ r, d, t, forma: formaCella(ink) });
+            } else {
+              const t = (await wMulti.recognize(perOcr(ink))).data.text.trim();
+              turni.push(t ? correggiSigla(t) : '?');
+            }
           }
           onProgress && onProgress(++fatte / totale);
         }
@@ -214,13 +280,13 @@
         if (!voti.length) continue;
         const conta = {}; voti.forEach(v => conta[v] = (conta[v] || 0) + 1);
         const et = Object.keys(conta).sort((a, b) => conta[b] - conta[a])[0];
-        singoli.forEach((s, i) => { if (lab[i] === c && (!s.t || ['R','N','F'].includes(s.t))) righe[s.r].turni[s.d] = et; });
+        singoli.forEach((s, i) => { if (lab[i] === c && !s.t) righe[s.r].turni[s.d] = et; });
       }
     }
     return { giorni: G.giorni, righe };
   }
 
-  const api = { estraiMedici, correggiSigla };
+  const api = { estraiMedici, correggiSigla, celleAddestramento };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.OcrMedici = api;
 })(typeof window !== 'undefined' ? window : globalThis);
