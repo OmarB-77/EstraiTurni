@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EstraiTurni</title>
+<meta name="description" content="Estrae matricola, cognome/nome e turni giornalieri da PDF o immagini dei turni. Tutto nel browser: nessun file viene caricato su server.">
+<style>
+  :root { --bg:#fafafa; --fg:#1d1d1f; --mut:#6b7280; --card:#fff; --line:#e3e5e8; --acc:#0b6bcb; --warn:#fff3cd; --warnb:#e0b100; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#121316; --fg:#ececf0; --mut:#9aa0ab; --card:#1b1d22; --line:#2c2f36; --acc:#5aa8ff; --warn:#4a3d10; --warnb:#b88f00; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.4rem; margin: 8px 0 2px; }
+  p.sub { color: var(--mut); margin: 0 0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:14px; }
+  label { display:block; font-weight:600; margin-bottom:4px; }
+  select, input[type=file], button { font:inherit; padding:9px 10px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--fg); max-width:100%; }
+  button { cursor:pointer; } button.primary { background:var(--acc); border-color:var(--acc); color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  .riga { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; }
+  .riga > div { flex:1 1 240px; }
+  #stato { color:var(--mut); margin-top:8px; min-height:1.4em; }
+  progress { width:100%; height:10px; }
+  .tab { overflow:auto; max-height:70vh; border:1px solid var(--line); border-radius:8px; }
+  table { border-collapse:collapse; font-size:.82rem; }
+  th, td { border:1px solid var(--line); padding:3px 5px; white-space:nowrap; text-align:center; }
+  th { position:sticky; top:0; background:var(--card); z-index:2; }
+  td.nome { text-align:left; position:sticky; left:0; background:var(--card); z-index:1; min-width:150px; }
+  td[contenteditable]:focus { outline:2px solid var(--acc); }
+  td.dubbio { background:var(--warn); outline:1px solid var(--warnb); }
+  .az { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  .nota { color:var(--mut); font-size:.85rem; }
+  .err { color:#c0392b; }
+</style>
+</head>
+<body>
+<main>
+  <h1>EstraiTurni</h1>
+  <p class="sub">Estrae matricola, cognome/nome e turni giornalieri. Tutto avviene nel tuo browser: i file non vengono caricati su nessun server.</p>
+
+  <div class="card">
+    <div class="riga">
+      <div>
+        <label for="modello">Modello</label>
+        <select id="modello">
+          <option value="otas">OTAS (PDF)</option>
+          <option value="coe">COE (PDF)</option>
+          <option value="medici">Medici (immagine JPG/PNG, OCR)</option>
+        </select>
+      </div>
+      <div>
+        <label for="file">File</label>
+        <input id="file" type="file" accept=".pdf,.jpg,.jpeg,.png,image/*,application/pdf">
+      </div>
+      <div style="flex:0 0 auto"><button id="vai" class="primary" disabled>Estrai</button></div>
+    </div>
+    <progress id="barra" max="1" value="0" hidden></progress>
+    <div id="stato"></div>
+  </div>
+
+  <div class="card" id="risultato" hidden>
+    <div class="nota" id="riepilogo"></div>
+    <div class="tab"><table id="tabella"></table></div>
+    <div class="az">
+      <button id="csv">Scarica CSV</button>
+      <button id="xlsx">Scarica Excel</button>
+      <button id="copia">Copia per Fogli Google</button>
+    </div>
+    <p class="nota">Le celle evidenziate (<b>?</b>) non sono state lette con certezza. Le celle sono modificabili prima dell'esportazione. Il mese e l'anno si ricavano dal nome del file.</p>
+  </div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="js/estrai.js"></script>
+<script src="js/pdfparole.js"></script>
+<script src="js/ocr.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
