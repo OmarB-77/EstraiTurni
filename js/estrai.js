@@ -84,7 +84,41 @@
     return { righe, giorni: centri.length };
   }
 
-  const MODELLI_PDF = { otas: paginaOtas, coe: paginaCoe };
+  /** Modello MEDICI (PDF): una riga per persona, nomi a sinistra (stesso allineamento),
+   *  matricola assente. Le righe-etichetta (turno/medico) e le note si escludono. */
+  function paginaMedici(parole) {
+    const centri = colonneGiorni(parole);
+    const passo = (centri[centri.length - 1] - centri[0]) / (centri.length - 1);
+    const sinistra = centri[0] - passo / 2;
+    const soloNome = /^[A-Za-z\u00C0-\u017F'\u2019.\-]+$/;
+    // parole nella zona dei nomi, raggruppate per riga
+    const gruppi = new Map();
+    for (const w of parole) {
+      if (w.x1 >= sinistra - 2 || w.x0 < 39) continue;
+      const k = Math.round(w.top / 3);
+      if (!gruppi.has(k)) gruppi.set(k, []);
+      gruppi.get(k).push(w);
+    }
+    const candidati = [];
+    for (const ws of gruppi.values()) {
+      ws.sort((a, b) => a.x0 - b.x0);
+      if (ws.length < 2 || ws.length > 4 || !ws.every(w => soloNome.test(w.text))) continue;
+      candidati.push({ ws, left: ws[0].x0, top: ws[0].top });
+    }
+    if (!candidati.length) throw new Error('Nessun nome trovato');
+    // i nomi iniziano tutti nello stesso punto: scarto le etichette allineate altrove
+    const conta = new Map();
+    for (const c of candidati) { const k = Math.round(c.left); conta.set(k, (conta.get(k) || 0) + 1); }
+    const sx = [...conta.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    const righe = [];
+    for (const c of candidati.filter(c => Math.abs(c.left - sx) <= 3)) {
+      const t0 = c.top - 7.5, t1 = c.top + 7.5;
+      righe.push({ matricola: '', nome: c.ws.map(w => w.text).join(' '), turni: celleRiga(parole, centri, t0, t1) });
+    }
+    return { righe, giorni: centri.length };
+  }
+
+  const MODELLI_PDF = { otas: paginaOtas, coe: paginaCoe, medici: paginaMedici };
 
   /** pagineParole: array (una voce per pagina) di array di parole. */
   function estraiPdf(modello, pagineParole) {
@@ -110,13 +144,14 @@
     const anno = (s.match(/(20\d{2})/) || [])[1] || '';
     let mese = MESI.findIndex(m => s.includes(m)) + 1;
     if (!mese) {
+      const m = s.match(/(?:^|[^0-9])(1[0-2]|0?[1-9])(?:[^0-9]|$)/g);
       const cand = (s.replace(/20\d{2}/g, ' ').match(/(?:^|[^0-9])(1[0-2]|0?[1-9])(?=[^0-9]|$)/) || [])[1];
       mese = cand ? +cand : 0;
     }
     return { mese, anno: anno ? +anno : 0 };
   }
 
-  const api = { colonneGiorni, estraiPdf, paginaOtas, paginaCoe, meseAnnoDaNome, MESI };
+  const api = { colonneGiorni, estraiPdf, paginaOtas, paginaCoe, paginaMedici, meseAnnoDaNome, MESI };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Estrai = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -10,7 +10,7 @@
   const stato = (t, err) => { el.stato.textContent = t; el.stato.className = err ? 'err' : ''; };
 
   function suggerisciModello(f) {
-    if (/\.pdf$/i.test(f.name)) { if (!['otas', 'coe'].includes(el.modello.value)) el.modello.value = /coe/i.test(f.name) ? 'coe' : 'otas'; }
+    if (/\.pdf$/i.test(f.name)) { if (!['otas', 'coe', 'medici'].includes(el.modello.value)) el.modello.value = /coe/i.test(f.name) ? 'coe' : /medic/i.test(f.name) ? 'medici' : 'otas'; }
     else el.modello.value = 'medici';
   }
 
@@ -25,12 +25,13 @@
     const modello = el.modello.value, isPdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
     try {
       if (modello !== 'medici' && !isPdf) throw new Error('Il modello scelto richiede un PDF.');
-      if (modello === 'medici' && isPdf) throw new Error('Il modello Medici richiede un\'immagine (JPG/PNG).');
       stato('Lettura in corso…');
       let r;
-      if (modello === 'medici') {
+      if (modello === 'medici' && !isPdf) {
         stato('OCR in corso: può richiedere un paio di minuti…');
-        r = await OcrMedici.estraiMedici(f, p => { el.barra.value = p; });
+        const ma = Estrai.meseAnnoDaNome(f.name);
+        const giorni = ma.mese && ma.anno ? new Date(ma.anno, ma.mese, 0).getDate() : undefined;
+        r = await OcrMedici.estraiMedici(f, p => { el.barra.value = p; }, { giorni });
       } else {
         const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
         const pagine = [];

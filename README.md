@@ -18,7 +18,8 @@ Il mese e l'anno si ricavano dal nome del file. L'output ha le colonne `Matricol
 |---|---|---|
 | OTAS | PDF | Lettura delle parole con le coordinate (pdf.js). La matricola è "Matr." |
 | COE | PDF | L'ID corrisponde alla matricola. Il coordinatore, senza ID, ha la matricola vuota |
-| Medici | JPG/PNG | OCR locale (Tesseract.js). Nessuna matricola: la colonna resta vuota. Esperimentale: controllare le celle `?` |
+| Medici | PDF | Stessa lettura dei PDF (consigliata). Nessuna matricola: la colonna resta vuota |
+| Medici | JPG/PNG | OCR locale: griglia rilevata automaticamente, sigle riconosciute per somiglianza con i modelli in `js/modelli-medici.js` (Tesseract.js come ripiego). Meno affidabile del PDF: controllare i nomi e le celle `?` |
 
 I colori e il significato delle sigle non vengono interpretati: i codici sono riportati così come scritti.
 
@@ -30,7 +31,8 @@ I colori e il significato delle sigle non vengono interpretati: i codici sono ri
 
 - `js/estrai.js`: logica di estrazione, indipendente dal browser. Le colonne dei giorni si ricavano dalla riga con i numeri 1…n; ogni parola è assegnata al giorno più vicino in base alla sua posizione, così le celle vuote e le righe incomplete non sfalsano i turni.
 - `js/pdfparole.js`: trasforma una pagina di pdf.js in parole con coordinate.
-- `js/ocr.js`: OCR delle immagini dei medici (geometria della tabella calibrata sul formato noto, scalata in base alla larghezza).
+- `js/ocr.js`: OCR delle immagini dei medici (griglia di colonne e righe rilevata dalle linee della tabella; il numero di giorni si ricava dal nome del file, se contiene mese e anno).
+- `js/modelli-medici.js`: forme delle sigle ricavate da immagini di esempio (nessun dato personale). Per nuove sigle si rigenerano con le immagini del mese.
 - `riferimento-python/`: versione Python usata come riferimento per verificare l'estrazione (PDF: stesso risultato cella per cella).
 
 ## Aggiungere un modello
@@ -39,5 +41,6 @@ Per un nuovo PDF basta una funzione in `estrai.js` che trovi le righe (l'"ancora
 
 ## Limiti noti
 
-- L'OCR delle immagini a bassa risoluzione non è perfetto: usare il PDF originale quando disponibile.
+- L'OCR delle immagini a bassa risoluzione non è perfetto (i nomi in particolare): usare il PDF originale quando disponibile.
+- `riferimento-python/estrai_medici_ocr.py` usa ancora la griglia fissa di novembre 2026: è solo un riferimento storico.
 - Le dipendenze (pdf.js, Tesseract.js, SheetJS) sono caricate da CDN con versione fissata; l'OCR scarica al primo uso i dati della lingua.
