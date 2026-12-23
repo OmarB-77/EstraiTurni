@@ -3,14 +3,9 @@
  * scalata se l'immagine ha un'altra risoluzione (stessa impaginazione). */
 (function (root) {
   'use strict';
-  const BASE_W = 1250;
-  const G = {
-    x0: 165.5, passo: 32.6, giorni: 30,
-    righeY: [122, 145, 167.5, 190.5, 213, 236, 258.5, 281.5, 304, 327, 349.5, 372.5, 395, 418, 440.5, 463.5, 486],
-    nomi: [57, 163],
-  };
+  const BASE_W = 1250;                // larghezza di riferimento per le soglie in pixel
   const SOGLIA = 45;
-  const SIGLE = ['R','F','CO','rCOE','rSOCC','Eli1','Eli2','EliN','Op','AM','N','NA8','PS','PS12','4','8','MAA','REM'];
+  const SIGLE = ['R','F','CO','rCOE','rSOCC','Eli1','Eli2','EliN','Op','AM','N','NA8','PS','PS12','4','8','MAA','REM','PEP','X','rMaxi','NA4','COm','COA'];
   const MINUSC = Object.fromEntries(SIGLE.map(s => [s.toLowerCase(), s]));
 
   function distanzaModifica(a, b) {
@@ -88,6 +83,19 @@
       diff[y*c.w + x] = d;
       if (d > SOGLIA) { n++; if (x < xmin) xmin = x; if (x > xmax) xmax = x; if (y < ymin) ymin = y; if (y > ymax) ymax = y; }
     }
+    // tolgo le linee della griglia che entrano nel ritaglio (colonne o righe quasi tutte scure)
+    for (let x = 0; x < c.w; x++) {
+      let k = 0; for (let y = 0; y < c.h; y++) if (diff[y*c.w + x] > SOGLIA) k++;
+      if (k >= 0.8 * c.h) for (let y = 0; y < c.h; y++) diff[y*c.w + x] = 0;
+    }
+    for (let y = 0; y < c.h; y++) {
+      let k = 0; for (let x = 0; x < c.w; x++) if (diff[y*c.w + x] > SOGLIA) k++;
+      if (k >= 0.8 * c.w) for (let x = 0; x < c.w; x++) diff[y*c.w + x] = 0;
+    }
+    n = 0; xmin = 1e9; xmax = -1; ymin = 1e9; ymax = -1;
+    for (let y = 0; y < c.h; y++) for (let x = 0; x < c.w; x++) if (diff[y*c.w + x] > SOGLIA) {
+      n++; if (x < xmin) xmin = x; if (x > xmax) xmax = x; if (y < ymin) ymin = y; if (y > ymax) ymax = y;
+    }
     if (n < 6) return null;
     const x0 = Math.max(xmin - 3, 0), y0 = Math.max(ymin - 3, 0);
     const x1 = Math.min(xmax + 4, c.w), y1 = Math.min(ymax + 4, c.h);
@@ -96,7 +104,7 @@
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) max = Math.max(max, diff[y*c.w + x]);
     const sub = new Uint8ClampedArray(w * h);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) sub[y*w + x] = diff[(y0+y)*c.w + x0 + x] / max * 255;
-    return { sub, w, h, larg: xmax - xmin + 1 };
+    return { sub, w, h, larg: xmax - xmin + 1, sx: xmin };
   }
 
   function canvasDaGrigi(arr, w, h) {
@@ -154,8 +162,93 @@
   }
 
 
+
+  /** Picchi di un profilo: posizioni (raggruppate) con valore sopra la soglia. */
+  function picchi(prof, soglia, da, a) {
+    const out = []; let inizio = -1;
+    for (let i = da; i <= a; i++) {
+      if (prof[i] >= soglia) { if (inizio < 0) inizio = i; }
+      else if (inizio >= 0) { out.push((inizio + i - 1) / 2); inizio = -1; }
+    }
+    if (inizio >= 0) out.push((inizio + a) / 2);
+    return out;
+  }
+
+  /** Ricava da sola colonne dei giorni, righe delle persone e colonna dei nomi. */
+  function rilevaGriglia(img, giorniAtteso) {
+    const { g, w: W, h: H } = img, f = W / BASE_W;
+    const buio = (x, y) => (g[y * W + x] < 160 ? 1 : 0);
+    // profilo verticale (linee tra le colonne) sulla fascia centrale della tabella
+    const yA = Math.round(H * 0.30), yB = Math.round(H * 0.75);
+    const L = new Float32Array(W);
+    for (let x = 0; x < W; x++) { let n = 0; for (let y = yA; y < yB; y++) n += buio(x, y); L[x] = n / (yB - yA); }
+    const forte = (x) => Math.max(L[Math.max(0, Math.round(x) - 1)] || 0, L[Math.round(x)] || 0, L[Math.min(W - 1, Math.round(x) + 1)] || 0);
+    const debole = (x) => L[Math.min(W - 1, Math.max(0, Math.round(x)))] || 0;
+    // griglia regolare: stima iniziale sulle prime colonne (contrasto linee/interno cella)
+    let best = { s: -1e9, x0: 0, p: 0 };
+    for (let p = 30 * f; p <= 38 * f; p += 0.05 * f) {
+      for (let x0 = 0.08 * W; x0 <= 0.25 * W; x0 += 0.25) {
+        let s = 0;
+        for (let k = 0; k < 14; k++) s += forte(x0 + k * p) - debole(x0 + (k + 0.5) * p);
+        if (s > best.s) best = { s, x0, p };
+      }
+    }
+    if (best.s < 2) throw new Error('Griglia dei giorni non riconosciuta: immagine diversa dal modello medici?');
+    // affinamento: uso le linee verticali marcate (bordi delle colonne colorate e della tabella)
+    // per trovare passo e origine che le allineano meglio
+    const L2 = new Float32Array(W);
+    const yC = Math.round(H * 0.25), yD = Math.round(H * 0.78);
+    for (let x = 0; x < W; x++) { let n = 0; for (let y = yC; y < yD; y++) n += (g[y * W + x] < 170 ? 1 : 0); L2[x] = n / (yD - yC); }
+    const marcate = picchi(L2, 0.4, 0, W - 1);
+    let x0 = best.x0, p = best.p, top = -1;
+    for (let pp = best.p * 0.96; pp <= best.p * 1.04; pp += 0.01 * f) {
+      for (let xx = best.x0 - 3 * f; xx <= best.x0 + 3 * f; xx += 0.25) {
+        let sc = 0;
+        for (const q of marcate) {
+          if (q < xx - 3 * f) continue;
+          const k = Math.round((q - xx) / pp), d = Math.abs(q - (xx + k * pp));
+          if (k <= 32 && d < 2 * f) sc += 1 - d / (2 * f);
+        }
+        if (sc > top) { top = sc; x0 = xx; p = pp; }
+      }
+    }
+    // se l'origine è finita su una colonna successiva alla prima, risalgo fino al primo bordo allineato
+    for (let k = -4; k <= -1; k++) {
+      if (x0 + k * p >= 0.08 * W && marcate.some(q => Math.abs(q - (x0 + k * p)) < 2 * f)) { x0 += k * p; break; }
+    }
+    let ultimo = 0;
+    for (const q of marcate) {
+      const k = Math.round((q - x0) / p);
+      if (k >= 12 && k <= 32 && Math.abs(q - (x0 + k * p)) < 2 * f) ultimo = Math.max(ultimo, k);
+    }
+    if (ultimo < 28) ultimo = 28;
+    let giorni = Math.min(31, ultimo);
+    if (giorniAtteso && giorniAtteso >= 28 && giorniAtteso <= giorni) giorni = giorniAtteso;
+    // colonna dei nomi: tra la seconda linea verticale da sinistra e l'inizio dei giorni
+    const lineeV = picchi(L, 0.5, 0, Math.round(x0 - 20 * f));
+    const nomi = [(lineeV.length > 1 ? lineeV[1] : (lineeV[0] || 0)) + 2 * f, x0 - 2 * f];
+    // righe: linee orizzontali nell'area dei giorni
+    const xa = Math.round(x0), xb = Math.round(x0 + giorni * p);
+    const Hh = new Float32Array(H);
+    for (let y = 0; y < H; y++) { let n = 0; for (let x = xa; x < xb; x++) n += buio(x, y); Hh[y] = n / (xb - xa); }
+    const linee = picchi(Hh, 0.35, 0, H - 1);
+    const pr = (a, b) => { const d = (b - a) / f; return d >= 18 && d <= 32; };
+    let i0 = -1;
+    for (let i = 0; i + 2 < linee.length; i++) if (pr(linee[i], linee[i+1]) && pr(linee[i+1], linee[i+2])) { i0 = i; break; }
+    if (i0 < 0) throw new Error('Righe della tabella non riconosciute');
+    const bordi = [linee[i0]];
+    for (let i = i0 + 1; i < linee.length; i++) {
+      const gap = (linee[i] - bordi[bordi.length - 1]) / f;
+      if (gap >= 18 && gap <= 32) bordi.push(linee[i]);
+      else if (gap >= 38 && gap <= 56) { bordi.push((bordi[bordi.length - 1] + linee[i]) / 2, linee[i]); }
+      else if (gap > 56) break;
+    }
+    const righe = []; for (let i = 0; i + 1 < bordi.length; i++) righe.push([bordi[i], bordi[i + 1]]);
+    return { x0, passo: p, giorni, righe, nomi };
+  }
+
   /** Caratteristiche di una cella: inchiostro ridotto a HxW (media per area), norma 1, + proporzioni. */
-  const FH = 10, FW = 20;
+  const FH = 8, FW = 16;
   function caratteristiche(ink) {
     const out = new Float32Array(FH * FW);
     for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
@@ -183,7 +276,7 @@
     });
   }
 
-  const DIST_MAX = 0.55, MARGINE = 0.08;
+  const DIST_MAX = 0.45, MARGINE = 0.04;
   /** Cerca la sigla più simile tra i modelli (js/modelli-medici.js); null se nessuna è abbastanza vicina. */
   function classifica(f) {
     const M = root.ModelliMedici; if (!M) return null;
@@ -199,19 +292,17 @@
   }
 
   /** Per costruire i modelli: restituisce le caratteristiche di tutte le celle non vuote. */
-  async function celleAddestramento(file) {
+  async function celleAddestramento(file, giorniAtteso) {
     const bmp = await createImageBitmap(file);
-    const f = bmp.width / BASE_W;
     const base = creaCanvas(bmp.width, bmp.height); base.getContext('2d').drawImage(bmp, 0, 0);
-    const img = grigioCanvas(base), out = [];
-    for (let r = 0; r < G.righeY.length - 1; r++) {
-      const y0 = (G.righeY[r] + 2) * f, y1 = (G.righeY[r+1] - 2) * f;
-      for (let d = 0; d < G.giorni; d++) {
-        const ink = inchiostro(ritaglio(img, (G.x0 + d * G.passo + 1) * f, y0, (G.x0 + (d + 1) * G.passo - 2) * f, y1));
-        if (ink) out.push({ r, d, f: caratteristiche(ink) });
+    const img = grigioCanvas(base), gr = rilevaGriglia(img, giorniAtteso), out = [];
+    gr.righe.forEach(([ya, yb], r) => {
+      for (let d = 0; d < gr.giorni; d++) {
+        const ink = inchiostro(ritaglio(img, gr.x0 + d * gr.passo + 1, ya + 2, gr.x0 + (d + 1) * gr.passo - 2, yb - 2));
+        if (ink) out.push({ r, d, f: caratteristiche(ink), larg: ink.larg, w: ink.w, h: ink.h, sub: Array.from(ink.sub) });
       }
-    }
-    return out;
+    });
+    return { celle: out, griglia: gr };
   }
 
   function pulisciNome(t) {
@@ -219,38 +310,42 @@
     return t.split(/\s+/).map(p => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
   }
 
-  /** Legge l'immagine e restituisce {giorni, righe:[{matricola:'',nome,turni:[]}]}. */
-  async function estraiMedici(file, onProgress) {
+  /** Legge l'immagine e restituisce {giorni, righe:[{matricola:'',nome,turni:[]}]}.
+   *  opzioni.giorni: numero di giorni del mese (se noto dal nome del file). */
+  async function estraiMedici(file, onProgress, opzioni) {
     await caricaModelli();
     const bmp = await createImageBitmap(file);
     const f = bmp.width / BASE_W;
     const base = creaCanvas(bmp.width, bmp.height); base.getContext('2d').drawImage(bmp, 0, 0);
     const img = grigioCanvas(base);
+    const gr = rilevaGriglia(img, opzioni && opzioni.giorni);
     const wMulti = await Tesseract.createWorker('eng');
     await wMulti.setParameters({ tessedit_pageseg_mode: '7',
       tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789' });
     const wSingolo = await Tesseract.createWorker('eng');
-    await wSingolo.setParameters({ tessedit_pageseg_mode: '10', tessedit_char_whitelist: 'RFN48' });
+    await wSingolo.setParameters({ tessedit_pageseg_mode: '10', tessedit_char_whitelist: 'RFNX48' });
     const wNomi = await Tesseract.createWorker('eng');
     await wNomi.setParameters({ tessedit_pageseg_mode: '7' });
 
     const righe = [], singoli = [];
-    const nRighe = G.righeY.length - 1, totale = nRighe * (G.giorni + 1);
+    const nRighe = gr.righe.length, totale = nRighe * (gr.giorni + 1);
     let fatte = 0;
     try {
       for (let r = 0; r < nRighe; r++) {
-        const y0 = (G.righeY[r] + 2) * f, y1 = (G.righeY[r+1] - 2) * f;
+        const y0 = gr.righe[r][0] + 2, y1 = gr.righe[r][1] - 2;
         // nome (scala di grigi ingrandita, senza binarizzare)
-        const cn = ritaglio(img, G.nomi[0] * f, y0, G.nomi[1] * f, y1);
-        let nome = '';
-        if (cn.w && (mediana(cn.g) - Math.min(...cn.g)) >= 60) {
+        const cn = ritaglio(img, gr.nomi[0], y0, gr.nomi[1], y1);
+        let nome = '', etichetta = false;
+        const inkNome = inchiostro(cn);
+        if (inkNome && inkNome.sx > 0.35 * cn.w) etichetta = true;      // testo spostato a destra: non è una persona
+        if (!etichetta && cn.w && (mediana(cn.g) - Math.min(...cn.g)) >= 60) {
           const big = conBordo(scala(canvasDaGrigi(Uint8ClampedArray.from(cn.g), cn.w, cn.h), 6), 30);
           nome = pulisciNome((await wNomi.recognize(big)).data.text);
         }
         onProgress && onProgress(++fatte / totale);
         const turni = [];
-        for (let d = 0; d < G.giorni; d++) {
-          const c = ritaglio(img, (G.x0 + d * G.passo + 1) * f, y0, (G.x0 + (d + 1) * G.passo - 2) * f, y1);
+        for (let d = 0; d < gr.giorni; d++) {
+          const c = ritaglio(img, gr.x0 + d * gr.passo + 1, y0, gr.x0 + (d + 1) * gr.passo - 2, y1);
           const ink = inchiostro(c);
           if (!ink) { turni.push(''); }
           else {
@@ -266,7 +361,7 @@
           }
           onProgress && onProgress(++fatte / totale);
         }
-        righe.push({ matricola: '', nome, turni });
+        righe.push({ matricola: '', nome, turni, etichetta });  // le righe senza nome si scartano alla fine
       }
     } finally {
       await Promise.all([wMulti.terminate(), wSingolo.terminate(), wNomi.terminate()]);
@@ -283,10 +378,13 @@
         singoli.forEach((s, i) => { if (lab[i] === c && !s.t) righe[s.r].turni[s.d] = et; });
       }
     }
-    return { giorni: G.giorni, righe };
+    // righe che non sono persone: senza nome o etichette singole del blocco P.O.A.
+    const persone = righe.filter(r => r.nome && !r.etichetta && !/^(turno|medico)$/i.test(r.nome.trim()))
+      .map(({ matricola, nome, turni }) => ({ matricola, nome, turni }));
+    return { giorni: gr.giorni, righe: persone };
   }
 
-  const api = { estraiMedici, correggiSigla, celleAddestramento };
+  const api = { estraiMedici, correggiSigla, celleAddestramento, rilevaGriglia, classifica, caratteristiche };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.OcrMedici = api;
 })(typeof window !== 'undefined' ? window : globalThis);
